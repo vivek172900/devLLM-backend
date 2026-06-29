@@ -1,0 +1,132 @@
+[
+  {
+    "content": "# Payment Service Architecture\n\nThe PaymentService is responsible for processing all financial transactions.\n\n## Overview\nPaymentService exposes a REST API on port 8081. It communicates with OrderService via gRPC and reads customer data from UserService.\n\n## Dependencies\n- PostgreSQL database (payments_db) for transaction records\n- Redis cache for idempotency keys (TTL 24h)\n- Stripe API for card processing\n- OrderService (calls /confirm-payment)\n- UserService (reads customer billing profile)\n\n## Known Issues\n- Under high load (>500 RPS), Redis connection pool exhausts causing 503 errors\n- v2.3.0 introduced a breaking change in the /charge endpoint payload schema\n\n## Deployment\n- Deployed on Kubernetes, 3 replicas\n- HPA configured: min=2, max=10, CPU threshold=70%\n- Health check: GET /health returns 200 if DB and Redis are reachable",
+    "document_type": "architecture",
+    "service_name": "payment-service",
+    "source_document": "payment-service-architecture.md",
+    "version": "v2.3.0"
+  },
+  {
+    "content": "# Order Service Architecture\n\nOrderService manages the full order lifecycle from cart to fulfillment.\n\n## Overview\nOrderService listens on port 8082. It orchestrates calls to PaymentService, InventoryService, and NotificationService.\n\n## Dependencies\n- PostgreSQL database (orders_db)\n- PaymentService (POST /charge)\n- InventoryService (POST /reserve)\n- NotificationService (POST /notify)\n- RabbitMQ for async order events\n\n## Failure Modes\n- If PaymentService returns 503, OrderService retries 3 times with exponential backoff\n- If InventoryService times out, order is placed in PENDING state\n- Circuit breaker opens after 5 consecutive failures to PaymentService\n\n## Deployment\n- 2 replicas minimum\n- Depends on payment-service and inventory-service being healthy",
+    "document_type": "architecture",
+    "service_name": "order-service",
+    "source_document": "order-service-architecture.md",
+    "version": "v1.8.0"
+  },
+  {
+    "content": "# User Service Architecture\n\nUserService manages authentication, user profiles, and billing information.\n\n## Overview\nUserService runs on port 8083 and is the source of truth for all user data.\n\n## Dependencies\n- PostgreSQL database (users_db)\n- Redis for session tokens (TTL 1h)\n- SendGrid for email verification\n\n## Critical Endpoints\n- GET /users/{id}/billing - Returns billing profile for PaymentService\n- POST /auth/login - Issues JWT token\n- GET /health\n\n## Known Issues\n- High read load on /users/{id}/billing endpoint during peak hours\n- Session token Redis key collisions reported in v1.4.2 (fixed in v1.5.0)",
+    "document_type": "architecture",
+    "service_name": "user-service",
+    "source_document": "user-service-architecture.md",
+    "version": "v1.5.0"
+  },
+  {
+    "content": "# Inventory Service Architecture\n\nInventoryService tracks stock levels and reserves items during checkout.\n\n## Overview\nInventoryService runs on port 8084. It is called by OrderService to check and reserve stock.\n\n## Dependencies\n- PostgreSQL database (inventory_db) — source of truth for stock levels\n- Redis cache for hot product stock counts (TTL 60s)\n- Kafka for publishing stock-updated events consumed by NotificationService\n\n## Key Endpoints\n- POST /reserve — Reserve stock for an order (idempotent)\n- POST /release — Release reserved stock on order cancellation\n- GET /products/{id}/stock — Current stock level\n\n## Known Issues\n- Cache invalidation lag: Redis TTL of 60s means stock counts can be stale\n- Overselling risk if reserve and release are not atomic under high concurrency\n\n## Deployment\n- 3 replicas\n- Read replicas of inventory_db used for GET queries to reduce primary DB load",
+    "document_type": "architecture",
+    "service_name": "inventory-service",
+    "source_document": "inventory-service-architecture.md",
+    "version": "v2.1.0"
+  },
+  {
+    "content": "# Notification Service Architecture\n\nNotificationService sends transactional emails and push notifications.\n\n## Overview\nNotificationService runs on port 8085. It consumes events from RabbitMQ and Kafka and dispatches messages via SendGrid (email) and Firebase (push).\n\n## Dependencies\n- RabbitMQ queue: order.confirmed, order.cancelled\n- Kafka topic: stock.updated\n- SendGrid API for email delivery\n- Firebase Cloud Messaging for push notifications\n- PostgreSQL (notifications_db) for delivery tracking\n\n## Failure Modes\n- SendGrid rate limit: 100 emails/sec. Excess queued in RabbitMQ\n- Firebase delivery failures retried up to 3 times with 5 min backoff\n- If RabbitMQ is down, notifications are buffered in notifications_db\n\n## Deployment\n- 2 replicas\n- Stateless — can scale horizontally without coordination",
+    "document_type": "architecture",
+    "service_name": "notification-service",
+    "source_document": "notification-service-architecture.md",
+    "version": "v1.3.0"
+  },
+  {
+    "content": "# Payment Service API Documentation\n\n## POST /charge\nCharge a customer for an order.\n\nRequest Body:\n```json\n{\n  \"order_id\": \"string\",\n  \"customer_id\": \"string\",\n  \"amount_cents\": integer,\n  \"currency\": \"string\",\n  \"idempotency_key\": \"string\"\n}\n```\n\nResponses:\n- 200: Payment successful\n- 400: Invalid payload\n- 422: Schema validation error (idempotency_key required since v2.3.0)\n- 503: Service unavailable (Redis or DB unreachable)\n- 429: Rate limited (100 req/s per customer_id)\n\n## GET /health\nReturns service health.\n\nResponse: { \"status\": \"ok\", \"redis\": \"connected\", \"db\": \"connected\" }\n\n## POST /refund\nIssue a refund for a completed transaction.\n\nRequest Body: { \"transaction_id\": \"string\", \"amount_cents\": integer, \"reason\": \"string\" }",
+    "document_type": "api_doc",
+    "service_name": "payment-service",
+    "source_document": "payment-api-v2.3.md",
+    "version": "v2.3.0"
+  },
+  {
+    "content": "# Order Service API Documentation\n\n## POST /orders\nCreate a new order.\n\nRequest Body:\n```json\n{\n  \"customer_id\": \"string\",\n  \"items\": [{\"product_id\": \"string\", \"quantity\": integer}],\n  \"shipping_address\": \"string\"\n}\n```\n\nResponses:\n- 201: Order created, returns order_id\n- 400: Invalid items or address\n- 503: Downstream service unavailable (PaymentService or InventoryService)\n\n## GET /orders/{order_id}\nFetch order details including status and line items.\n\n## PUT /orders/{order_id}/cancel\nCancel an order. Only allowed if status is PENDING or CONFIRMED.\nReleases reserved inventory and triggers refund if payment was captured.",
+    "document_type": "api_doc",
+    "service_name": "order-service",
+    "source_document": "order-api-v1.8.md",
+    "version": "v1.8.0"
+  },
+  {
+    "content": "# Inventory Service API Documentation\n\n## POST /reserve\nReserve stock for an order.\n\nRequest Body:\n```json\n{\n  \"order_id\": \"string\",\n  \"items\": [{\"product_id\": \"string\", \"quantity\": integer}]\n}\n```\n\nResponses:\n- 200: All items reserved\n- 409: Insufficient stock for one or more items (returns which items failed)\n- 503: Database unavailable\n\n## POST /release\nRelease previously reserved stock when an order is cancelled.\n\n## GET /products/{product_id}/stock\nGet current available stock count for a product.\nNote: Value may be up to 60 seconds stale due to Redis cache TTL.",
+    "document_type": "api_doc",
+    "service_name": "inventory-service",
+    "source_document": "inventory-api-v2.1.md",
+    "version": "v2.1.0"
+  },
+  {
+    "content": "# Runbook: PaymentService 503 Errors\n\n## Symptoms\n- PaymentService returning HTTP 503\n- OrderService circuit breaker opening\n- Alerts firing: payment-service-health-critical\n\n## Step 1: Check Redis connectivity\n```bash\nkubectl exec -it payment-service-pod -- redis-cli -h redis-host ping\n```\nExpected: PONG. If timeout, Redis is down — escalate to infra team.\n\n## Step 2: Check connection pool\n```bash\nkubectl logs payment-service-pod | grep 'Redis pool'\n```\nLook for: 'connection pool exhausted'\nFix: Increase REDIS_POOL_SIZE env var from 10 to 50, rolling restart.\n\n## Step 3: Check DB connections\n```bash\nkubectl exec -it payment-service-pod -- psql $DATABASE_URL -c 'SELECT count(*) FROM pg_stat_activity;'\n```\nIf count > 80: connection leak. Restart service.\n\n## Step 4: Scale up replicas\n```bash\nkubectl scale deployment payment-service --replicas=6\n```\n\n## Step 5: Verify recovery\nWatch error rate drop in Grafana: payment-service-errors panel.",
+    "document_type": "runbook",
+    "service_name": "payment-service",
+    "source_document": "runbook-payment-503.md"
+  },
+  {
+    "content": "# Runbook: OrderService Circuit Breaker Open\n\n## Symptoms\n- Orders failing with 503\n- Logs show: 'Circuit breaker OPEN for PaymentService'\n- All new order creation requests rejected immediately\n\n## Step 1: Identify upstream cause\nThe circuit breaker opens when PaymentService fails 5 consecutive times.\nFirst fix PaymentService — see runbook-payment-503.md\n\n## Step 2: Check circuit breaker state\n```bash\nkubectl exec -it order-service-pod -- curl localhost:8082/actuator/circuitbreakers\n```\nExpected state after PaymentService recovery: HALF_OPEN then CLOSED\n\n## Step 3: Force reset if needed\n```bash\nkubectl rollout restart deployment/order-service\n```\nThis resets the circuit breaker state in memory.\n\n## Step 4: Verify orders flowing\nCheck Grafana: orders-created-per-minute should return to baseline within 5 minutes.",
+    "document_type": "runbook",
+    "service_name": "order-service",
+    "source_document": "runbook-order-circuit-breaker.md"
+  },
+  {
+    "content": "# Runbook: InventoryService Stock Oversell\n\n## Symptoms\n- Orders being confirmed for out-of-stock items\n- inventory_db showing negative stock values\n- Customer complaints about orders that cannot be fulfilled\n\n## Root Cause\nRace condition in reserve endpoint under high concurrency. Two requests check stock simultaneously before either commits the reservation.\n\n## Immediate Fix\n1. Enable database-level row locking:\n```bash\nkubectl set env deployment/inventory-service USE_SELECT_FOR_UPDATE=true\n```\n2. This slows throughput but prevents overselling.\n\n## Step 2: Correct negative stock\n```sql\nUPDATE products SET reserved_quantity = 0 WHERE reserved_quantity < 0;\n```\nRun in inventory_db ONLY after verifying affected orders with operations team.\n\n## Long Term Fix\nMigrate to optimistic locking with version numbers. Tracked in ticket INV-445.",
+    "document_type": "runbook",
+    "service_name": "inventory-service",
+    "source_document": "runbook-inventory-oversell.md"
+  },
+  {
+    "content": "# Postmortem: INC-2041 — Payment Service Outage\n\n## Incident Summary\nDate: 2024-11-15\nDuration: 47 minutes\nSeverity: P1\nAffected Services: PaymentService, OrderService, NotificationService\n\n## Timeline\n- 14:23 UTC — Deploy of payment-service v2.3.0 completed\n- 14:31 UTC — Error rate spikes to 34% on /charge endpoint\n- 14:35 UTC — OrderService circuit breaker opens, orders failing\n- 14:38 UTC — On-call SRE paged\n- 14:45 UTC — Root cause identified: idempotency_key field missing in OrderService payload\n- 14:58 UTC — OrderService hotfix deployed with idempotency_key added\n- 15:10 UTC — Error rate returns to baseline\n\n## Root Cause\nPaymentService v2.3.0 made idempotency_key a required field. OrderService was not updated, causing 422 validation errors which triggered the circuit breaker.\n\n## Contributing Factors\n- No contract testing between OrderService and PaymentService\n- Breaking API change not flagged in deployment checklist\n- No canary deployment — full rollout at once\n\n## Action Items\n- Add Pact contract tests between OrderService and PaymentService\n- Enforce API versioning policy\n- Implement canary deployments for payment-service",
+    "document_type": "postmortem",
+    "service_name": "payment-service",
+    "source_document": "postmortem-INC-2041.md",
+    "incident_id": "INC-2041"
+  },
+  {
+    "content": "# Postmortem: INC-2089 — Inventory Oversell During Flash Sale\n\n## Incident Summary\nDate: 2024-12-10\nDuration: 2 hours 15 minutes\nSeverity: P2\nAffected Services: InventoryService, OrderService\n\n## Timeline\n- 10:00 UTC — Flash sale begins, traffic spikes to 1200 RPS\n- 10:04 UTC — First oversell detected: product SKU-7821 shows -47 reserved\n- 10:12 UTC — Operations team begins manually cancelling unfulfillable orders\n- 10:45 UTC — USE_SELECT_FOR_UPDATE flag enabled on InventoryService\n- 12:15 UTC — All affected orders resolved, stock counts corrected\n\n## Root Cause\nInventoryService reserve endpoint had a race condition under concurrent requests. Two requests would read the same available stock count before either committed, resulting in double reservation.\n\n## Impact\n- 312 orders oversold across 8 product SKUs\n- Manual customer refunds issued: $14,200 total\n- 2 SRE engineers worked full incident response\n\n## Action Items\n- Implement SELECT FOR UPDATE in reserve endpoint (done)\n- Add integration tests for concurrent reservation scenarios\n- Consider distributed lock (Redis SETNX) for hot SKUs\n- Ticket INV-445 tracks optimistic locking migration",
+    "document_type": "postmortem",
+    "service_name": "inventory-service",
+    "source_document": "postmortem-INC-2089.md",
+    "incident_id": "INC-2089"
+  },
+  {
+    "content": "# Postmortem: INC-2103 — Notification Backlog During Order Surge\n\n## Incident Summary\nDate: 2025-01-05\nDuration: 35 minutes delayed delivery\nSeverity: P3\nAffected Services: NotificationService\n\n## Timeline\n- 09:00 UTC — New Year sale begins\n- 09:15 UTC — RabbitMQ order.confirmed queue depth reaches 50,000 messages\n- 09:20 UTC — Email delivery delayed by 30+ minutes\n- 09:35 UTC — NotificationService scaled from 2 to 6 replicas\n- 09:50 UTC — Queue depth normalised, delivery latency back to <30 seconds\n\n## Root Cause\nNotificationService was under-provisioned for sale traffic. At 2 replicas processing 100 emails/sec each (SendGrid limit), the service could only handle 200 notifications/sec but order rate hit 800/sec.\n\n## Action Items\n- Pre-scale NotificationService to 8 replicas before planned sales events\n- Add RabbitMQ queue depth alert at 10,000 messages\n- Investigate SendGrid Subuser accounts to increase rate limit",
+    "document_type": "postmortem",
+    "service_name": "notification-service",
+    "source_document": "postmortem-INC-2103.md",
+    "incident_id": "INC-2103"
+  },
+  {
+    "content": "# Jira Ticket: PAY-891 — Redis Pool Exhaustion Under Load\n\nStatus: In Progress\nPriority: High\nAssignee: backend-team\n\n## Description\nDuring load test simulating 800 RPS, PaymentService Redis connection pool exhausted after 3 minutes causing cascade of 503 errors.\n\n## Steps to Reproduce\n1. Run k6 load test: k6 run scripts/payment-load-test.js --vus 200\n2. After 3 min, watch Redis pool metric in Grafana\n3. Observe: ERROR Redis pool exhausted in payment-service logs\n\n## Proposed Fix\n- Increase REDIS_POOL_SIZE from 10 to 50 in ConfigMap\n- Add Redis pool utilisation to /health endpoint\n- Implement connection pooling with pgBouncer for DB connections\n\n## Related\nINC-2041, PAY-892",
+    "document_type": "jira",
+    "service_name": "payment-service",
+    "source_document": "jira-PAY-891.md",
+    "incident_id": "PAY-891"
+  },
+  {
+    "content": "# Jira Ticket: INV-445 — Optimistic Locking for Reserve Endpoint\n\nStatus: TODO\nPriority: Medium\nAssignee: inventory-team\n\n## Description\nCurrently inventory reserve uses SELECT FOR UPDATE (pessimistic locking) as a hotfix for INC-2089.\nThis works but reduces throughput due to row-level locks. Migrate to optimistic locking.\n\n## Proposed Approach\n1. Add version column to products table\n2. Reserve endpoint reads version, does UPDATE WHERE version = $read_version\n3. If 0 rows updated, retry with backoff (optimistic conflict)\n4. Remove USE_SELECT_FOR_UPDATE flag\n\n## Expected Benefit\n- 30-40% throughput improvement on reserve endpoint under concurrent load\n- No blocking locks on inventory_db\n\n## Acceptance Criteria\n- Concurrent reservation test: 100 simultaneous requests for 1-unit item, exactly 1 succeeds\n- p99 latency on /reserve endpoint < 50ms at 500 RPS",
+    "document_type": "jira",
+    "service_name": "inventory-service",
+    "source_document": "jira-INV-445.md"
+  },
+  {
+    "content": "# Jira Ticket: NOTIF-78 — Pre-scale for Sale Events\n\nStatus: Done\nPriority: High\nAssignee: platform-team\n\n## Description\nAdd automated pre-scaling for NotificationService before known sale events (INC-2103 followup).\n\n## Solution Implemented\n- Added Kubernetes CronJob that scales NotificationService to 8 replicas 30 min before planned sale\n- Added PagerDuty alert when RabbitMQ queue depth exceeds 10,000 messages\n- Runbook updated with pre-scaling instructions\n\n## Deployed\n2025-01-20 — verified in staging with simulated 1000 RPS load test. Queue depth stayed below 2,000.",
+    "document_type": "jira",
+    "service_name": "notification-service",
+    "source_document": "jira-NOTIF-78.md"
+  },
+  {
+    "content": "# Deployment Record: payment-service v2.3.0\n\nDeployed: 2024-11-15 14:23 UTC\nDeployed by: CI/CD pipeline (GitHub Actions)\nEnvironment: production\nPrevious version: v2.2.1\n\n## Changes\n- Made idempotency_key required in POST /charge\n- Added rate limiting: 100 req/s per customer_id\n- Upgraded Stripe SDK from 10.x to 12.x\n- Fixed memory leak in transaction logging\n\n## Rollback Plan\n```bash\nkubectl set image deployment/payment-service payment-service=payment-service:v2.2.1\n```\n\n## Post-Deploy Checks\n- Error rate < 1% for 15 minutes\n- p99 latency < 500ms\n- Redis pool metrics nominal\n- Stripe webhook callbacks verified\n\n## Incidents Caused\n- INC-2041 (422 errors due to breaking API change in /charge endpoint)",
+    "document_type": "deployment",
+    "service_name": "payment-service",
+    "source_document": "deployment-payment-v2.3.0.md",
+    "version": "v2.3.0",
+    "incident_id": "INC-2041"
+  },
+  {
+    "content": "# Deployment Record: inventory-service v2.1.0\n\nDeployed: 2025-01-10 09:00 UTC\nDeployed by: CI/CD pipeline\nEnvironment: production\nPrevious version: v2.0.3\n\n## Changes\n- Added SELECT FOR UPDATE to reserve endpoint (fixes INC-2089 race condition)\n- Added USE_SELECT_FOR_UPDATE feature flag (default: true)\n- Increased read replica pool from 3 to 6 connections\n- Added /metrics endpoint for Prometheus scraping\n\n## Rollback Plan\n```bash\nkubectl set image deployment/inventory-service inventory-service=inventory-service:v2.0.3\n```\n\n## Post-Deploy Checks\n- Run concurrent reservation test: scripts/concurrent-reserve-test.sh\n- Verify no negative stock counts in inventory_db\n- Monitor p99 latency on /reserve (acceptable < 80ms at 500 RPS)",
+    "document_type": "deployment",
+    "service_name": "inventory-service",
+    "source_document": "deployment-inventory-v2.1.0.md",
+    "version": "v2.1.0",
+    "incident_id": "INC-2089"
+  }
+]

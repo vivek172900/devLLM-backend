@@ -1,0 +1,66 @@
+[
+  {
+    "id": "Q1",
+    "description": "Payment 503 root cause",
+    "question": "Why is PaymentService returning 503 errors and how do I fix it?",
+    "service_filter": "payment-service",
+    "document_types": ["runbook", "postmortem", "architecture"],
+    "expected_topics": ["Redis", "connection pool", "REDIS_POOL_SIZE"]
+  },
+  {
+    "id": "Q2",
+    "description": "Order circuit breaker",
+    "question": "OrderService circuit breaker keeps opening. What is causing this and what are the steps to resolve it?",
+    "service_filter": "order-service",
+    "document_types": ["runbook", "architecture"],
+    "expected_topics": ["PaymentService", "circuit breaker", "rollout restart"]
+  },
+  {
+    "id": "Q3",
+    "description": "INC-2041 postmortem",
+    "question": "What happened during incident INC-2041 and what were the action items?",
+    "service_filter": null,
+    "document_types": ["postmortem", "deployment"],
+    "expected_topics": ["idempotency_key", "contract testing", "canary"]
+  },
+  {
+    "id": "Q4",
+    "description": "Inventory oversell fix",
+    "question": "How do we prevent inventory overselling during high concurrency flash sales?",
+    "service_filter": "inventory-service",
+    "document_types": ["runbook", "postmortem", "jira"],
+    "expected_topics": ["SELECT FOR UPDATE", "optimistic locking", "race condition"]
+  },
+  {
+    "id": "Q5",
+    "description": "Cross-service query",
+    "question": "A customer placed an order but never received a confirmation email. Which services could be responsible and how do I diagnose?",
+    "service_filter": null,
+    "document_types": ["architecture", "runbook"],
+    "expected_topics": ["NotificationService", "RabbitMQ", "OrderService"]
+  },
+  {
+    "id": "Q6",
+    "description": "Notification backlog",
+    "question": "Notifications are delayed by 30 minutes during peak hours. What is the root cause and long-term fix?",
+    "service_filter": "notification-service",
+    "document_types": ["postmortem", "jira", "architecture"],
+    "expected_topics": ["RabbitMQ", "queue depth", "pre-scale", "SendGrid"]
+  },
+  {
+    "id": "Q7",
+    "description": "Payment API breaking change",
+    "question": "What changed in the PaymentService v2.3.0 API and what other services were affected?",
+    "service_filter": "payment-service",
+    "document_types": ["api_doc", "deployment", "postmortem"],
+    "expected_topics": ["idempotency_key", "OrderService", "v2.3.0"]
+  },
+  {
+    "id": "Q8",
+    "description": "Cross-service dependency chain",
+    "question": "If the payments_db PostgreSQL database goes down, which services will be impacted and in what order?",
+    "service_filter": null,
+    "document_types": ["architecture"],
+    "expected_topics": ["PaymentService", "OrderService", "circuit breaker"]
+  }
+]
