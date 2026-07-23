@@ -3,6 +3,7 @@
 > Cross-service SRE reasoning platform powered by Hybrid RAG + Gemini 2.5 Flash
 
 DevLLM diagnoses software incidents by reasoning across architecture documents, API specifications, runbooks, Jira tickets, postmortems, deployment records, service dependency graphs, and operational logs — all in a single query.
+The current project also includes a full DevOps delivery layer with Docker Compose, Terraform scaffolding, Kubernetes manifests, GitHub Actions CI/CD, Prometheus, and Grafana.
 
 ---
 
@@ -51,7 +52,9 @@ fuses them together, and uses Gemini to produce a structured root cause analysis
 | Log Store | OpenSearch |
 | Relational DB | PostgreSQL 16 (via psycopg3 + SQLAlchemy async) |
 | Evaluation | Custom Gemini-based RAGAS-style scoring |
-| Deployment | Docker (all infrastructure) + Python venv (backend) |
+| Deployment | Docker Compose, Terraform scaffold, Kubernetes manifests |
+| CI/CD | GitHub Actions |
+| Observability | Prometheus, Grafana, application `/metrics` endpoint |
 
 ---
 
@@ -254,7 +257,7 @@ Grafana credentials:
 - Username: `admin`
 - Password: `admin`
 
-Run each command once to create the containers. After that use `docker start` / `docker stop`.
+Run each command once to create the containers if you are following the legacy manual flow. For the current project, prefer `docker compose up --build` or `docker compose up -d --build`.
 
 ### PostgreSQL 16
 ```powershell
@@ -314,7 +317,7 @@ devllm-opensearch  Up    0.0.0.0:9200->9200/tcp
 docker stop postgres-db devllm-qdrant devllm-neo4j devllm-opensearch
 ```
 
-### Start all containers (after a restart)
+### Start all containers (legacy manual flow after a restart)
 ```powershell
 docker start postgres-db devllm-qdrant devllm-neo4j devllm-opensearch
 ```
