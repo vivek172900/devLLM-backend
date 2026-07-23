@@ -1,0 +1,59 @@
+{
+  "uid": "devllm-overview",
+  "title": "DevLLM Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "HTTP Request Rate",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (status_code) (rate(devllm_http_requests_total[5m]))"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP Latency p95",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(devllm_http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Backend Up",
+      "gridPos": { "x": 0, "y": 8, "w": 6, "h": 5 },
+      "targets": [
+        {
+          "expr": "up{job=\"devllm-backend\"}"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "5xx Error Rate",
+      "gridPos": { "x": 6, "y": 8, "w": 6, "h": 5 },
+      "targets": [
+        {
+          "expr": "sum(rate(devllm_http_requests_total{status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(devllm_http_requests_total[5m])), 1)"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Request Count by Path",
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (path) (rate(devllm_http_requests_total[5m]))"
+        }
+      ]
+    }
+  ]
+}

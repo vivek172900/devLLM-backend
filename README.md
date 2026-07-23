@@ -22,6 +22,8 @@ DevLLM diagnoses software incidents by reasoning across architecture documents, 
 12. [Environment Variables](#12-environment-variables)
 13. [Debug & Verification](#13-debug--verification)
 14. [Data Flow Diagrams](#14-data-flow-diagrams)
+15. [Infrastructure as Code](#15-infrastructure-as-code)
+16. [Monitoring & Observability](#16-monitoring--observability)
 
 ---
 
@@ -232,6 +234,25 @@ Full interactive docs: **http://127.0.0.1:8000/docs**
 ---
 
 ## 8. Docker — Start All Services
+
+### Local orchestration with Docker Compose
+
+Use this for the full local stack: backend, PostgreSQL, Qdrant, Neo4j, OpenSearch, Prometheus, and Grafana.
+
+```powershell
+docker compose up --build
+```
+
+Then open:
+
+- Backend docs: http://localhost:8000/docs
+- Prometheus: http://localhost:9090
+- Grafana: http://localhost:3000
+
+Grafana credentials:
+
+- Username: `admin`
+- Password: `admin`
 
 Run each command once to create the containers. After that use `docker start` / `docker stop`.
 
@@ -468,6 +489,46 @@ python -c "import httpx; print(httpx.get('http://localhost:9200/devllm_logs').js
 ---
 
 ## 14. Data Flow Diagrams
+
+---
+
+## 15. Infrastructure as Code
+
+Terraform scaffold lives in [infra/](infra/).
+
+Current status:
+
+- AWS provider scaffolded
+- No resources defined yet
+- Ready for the next deployment target to be added
+
+Initialize with:
+
+```powershell
+cd infra
+terraform init
+```
+
+---
+
+## 16. Monitoring & Observability
+
+The observability stack lives under [monitoring/](monitoring/).
+
+Included out of the box:
+
+- FastAPI `/metrics` endpoint with request count and latency histograms
+- Prometheus scrape config for the backend
+- Prometheus alert rules for backend uptime, 5xx rate, and p95 latency
+- Grafana datasource provisioning for Prometheus
+- A starter Grafana dashboard for request rate, latency, and health
+
+Open the local observability tools at:
+
+- Prometheus: http://localhost:9090
+- Grafana: http://localhost:3000
+
+Dashboard and alert tuning are the natural next step once this stack is deployed in a real environment.
 
 ### Ingestion Flow
 ```
