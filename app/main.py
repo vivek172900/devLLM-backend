@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from app.core.config import get_settings
 from app.core.database import engine, Base, check_db_connection
@@ -32,6 +34,17 @@ logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 
 logger = logging.getLogger("devllm.main")
 settings = get_settings()
+
+REQUEST_COUNT = Counter(
+    "devllm_http_requests_total",
+    "Total HTTP requests handled by DevLLM",
+    ["method", "path", "status_code"],
+)
+REQUEST_LATENCY = Histogram(
+    "devllm_http_request_duration_seconds",
+    "HTTP request duration in seconds",
+    ["method", "path"],
+)
 
 
 @asynccontextmanager
@@ -92,8 +105,10 @@ app.add_middleware(
 async def log_requests(request: Request, call_next):
     start = time.perf_counter()
     logger.debug(f"→ {request.method} {request.url.path}")
-    response = await call_next(request)
+    with REQUEST_LATENCY.labels(request.method, request.url.path).time():
+        response = await call_next(request)
     elapsed = (time.perf_counter() - start) * 1000
+    REQUEST_COUNT.labels(request.method, request.url.path, str(response.status_code)).inc()
     logger.debug(f"← {request.method} {request.url.path} [{response.status_code}] {elapsed:.1f}ms")
     return response
 
@@ -112,6 +127,11 @@ logger.debug("✅ All routers registered")
 async def health():
     logger.debug("Health check endpoint hit")
     return {"status": "ok", "service": "DevLLM", "version": "1.0.0"}
+
+
+@app.get("/metrics", tags=["Monitoring"])
+async def metrics():
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/debug/config", tags=["Debug"])

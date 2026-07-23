@@ -7,9 +7,16 @@ Run: python test_gemini.py
 import google.generativeai as genai
 import os
 
-# ── Load key from .env ────────────────────────────────────────────────────────
+# ── Load key from environment or .env ─────────────────────────────────────────
 def load_env_key():
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+
     env_path = os.path.join(os.path.dirname(__file__), ".env")
+    if not os.path.exists(env_path):
+        return None
+
     with open(env_path) as f:
         for line in f:
             line = line.strip()
